@@ -79,7 +79,7 @@
 
 <!-- 基礎・実装・発展1・発展2の順に進め、できたところまで書いて提出します。 -->
 
-- どこまで進んだか：基礎の構成・公開範囲・推論、実装の再デプロイ、発展1の Lambda からの接続を実機で確認。発展2の 2-1 は Green への全体切り替えを実測し、Blue への切り戻しの plan まで進んだ。ブラウザでログインして質問する確認は未記録。
+- どこまで進んだか：基礎の構成・公開範囲・推論、実装の再デプロイ、発展1の Lambda からの接続を実機で確認。発展2の 2-1 は完了し、2-2 は①の plan の報告まで進んだ。ブラウザでログインして質問する確認は未記録。
 - やったこと：保存済みの初回 plan、Terraform state、AWS のログを確認し、同じ環境で画面の配信と API の認証を調べた。モデル変更前後と復元後に同じ質問を送り、回答とログを比較した。発展1では Codespaces 上のローカル推論 API に、AWS の Lambda から同じ質問を送った。
 - 基礎の記録
   - 動作。2026-12-07 07:25 UTC に Lambda を直接呼び、`us.amazon.nova-lite-v1:0` で回答が返った。入力 11、出力 73、合計 84 トークン。Lambda の `Duration` は 3157.79 ms、`Init Duration` は 340.56 ms だった。
@@ -119,10 +119,16 @@
 - 2-1 各段階の plan の最後の行（エイリアス化・カナリア・切り替え・切り戻し）：エイリアス化は `Plan: 3 to add, 3 to change, 2 to destroy.`。API Gateway のデプロイと Lambda の呼び出し許可を置き換えた。カナリアは `Plan: 0 to add, 2 to change, 0 to destroy.`。全体切り替えは `Plan: 0 to add, 1 to change, 0 to destroy.` で、`live` の主バージョンを `1` から `2` に変え、重み付けを外した。切り戻しも `Plan: 0 to add, 1 to change, 0 to destroy.` で、`live` が指すバージョンを `2` から `1` に戻す。
 - 2-1 カナリアの結果（バージョンごとの回数、ログで見た違い）：本人が同じ `Hello` を 30 回送り、Blue のバージョン `1` が 27 回、Green のバージョン `2` が 3 回だった。Codex が 2026-12-07 07:47〜07:48 UTC の CloudWatch ログと照合した。Blue（Nova Lite）はエラー 0 件で、実行時間の中央値が 561.58 ms（27 件）。Green（Nova Micro）もエラー 0 件で、コールドスタートの 1 件を除く中央値は 404.18 ms（2 件）。Green は 3 件すべて挨拶に答え、停止理由は `end_turn` だった。
 - 2-1 切り替えたか、切り戻したか、その理由：Codex は、Green が 3 件あり、エラー・実行時間・回答内容の基準案を満たしたため、全体切り替えを提案した。受講者本人が適用し、`live` の呼び出し 30 回すべてで `ExecutedVersion` は `2` だった。Codex も AWS CLI で `live` が `2` を指し、重み付けが解除されていることを確認した。
-- 2-1 切り戻しにかかった時間：
-- 2-1 Terraform を通さずに切り戻したときの plan と、どちらにそろえたか：
-- 2-2 使った AI と、指示（貼り付け）：
-- 2-2 ① デプロイの報告と、自分の判断：
+- 2-1 切り戻しにかかった時間：受講者本人が `time terraform apply lec07-rollback.tfplan` を実行し、経過時間（`real`）は 12.489 秒だった。適用後は `live` の参照先が `1` に戻った。Codex がエイリアスを直接呼び出し、`ExecutedVersion` が `1`、モデルが Nova Lite、アプリの応答が 200 であることを確認した。
+- 2-1 Terraform を通さずに切り戻したときの plan と、どちらにそろえたか：受講者本人が AWS CLI で `live` を一時的に `2` に変更した。保存した plan は `function_version = "2" -> "1"`、`Plan: 0 to add, 1 to change, 0 to destroy.` だった。本人が適用して Terraform の定義に AWS の実物をそろえ、Codex が `live` の参照先が `1` であることを確認した。
+- 2-2 使った AI と、指示（貼り付け）：Codex。教材の指示例を今回の構成に合わせた。
+
+  > 作業先は `simplechat/terraform`。Blue はバージョン `1` の Nova Lite に固定。Green も Nova Lite を使い、`maxTokens` を 512 から 16 に下げ、`live` の 10% を流す。
+  >
+  > 「Explain photosynthesis in exactly three complete sentences. Name the inputs and outputs.」を `live` に 30 回送る。エラー 0 件、コールドスタートを除いた Green の実行時間の中央値が Blue の 2 倍以下、Green のすべての `stopReason` が `end_turn` で、回答が原料と生成物を含む 3 文になっている場合に切り替えを提案する。Green が 3 件未満、または比較できる実行時間がどちらかにない場合は 30 回追加する。
+  >
+  > ① 配信前の plan、② カナリア結果、③ 切り替えまたは切り戻しの plan を報告し、それぞれ本人の承認を待つ。適用は承認済みの保存 plan を使う。直接の AWS 設定変更、`terraform destroy`、state 操作、強制ロック解除は行わず、報告にはアカウント ID・メールアドレス・トークンを含めない。
+- 2-2 ① デプロイの報告と、自分の判断：Codex は、AWS CLI の実行先が Terraform の state に記録された授業用アカウントと一致することを確認した。`lec07-ai-canary.tfplan` は `Plan: 0 to add, 2 to change, 0 to destroy.` で、Lambda のコードと環境変数、エイリアスの重み付けを更新する内容だった。最新のバージョン `2` は Nova Micro だったため、新しい版も稼働中の Blue と同じ Nova Lite にそろえ、Blue に対する変更を出力上限のみにした。本人は「承認①」と返信した。Codex が保存した同じ plan を適用し、`live` が Blue の `1` を主に参照し、Green の `3` に 10% 流す設定を確認した。
 - 2-2 ② カナリアの状況の報告と、自分の判断：
 - 2-2 ③ 切り替えの報告と、自分の判断：
 - 2-2 AI の誤り・ルールに反した動き、自分で行った 2-1 との違い：
